@@ -838,7 +838,9 @@ const ATTACH = [['H21','준공시설물현황표','H21'],['H27','보일러시공
 const BOILER_ATT = ['H27','H27b'];
 const NOTES = [['K21','시설물·연소기'],['K27','가스보일러'],['K33','기밀시험'],['K34','이격거리·심도'],['K35','ISO도면'],['K36','실제 시공'],['K37','안전교육']];
 const TYPES = ['신규','증설','추가','변경'];
-const USE_OPTS = ['취사난방','일반용','취사난방/일반용','산업용'];
+const USE_OPTS = ['취사난방','일반용','취사난방/일반용','산업용','냉난방공조용','업무난방용'];
+const CUSTOM = '__custom';
+const typeSet = t => String(t || '').split('/').map(x => x.trim()).filter(Boolean);
 const PRESS_OPTS = ['저압','준저압','중압'];
 const IT_OPTS = ['입력완료','추후입력','입력예정','해당없음'];
 const ATT_DEF = {H21:true, H27:true, H27b:false, H33:true, H34:true, H36:true, H37:true};   // 첨부 자료 기본 체크
@@ -954,7 +956,7 @@ function view(rec){
 }
 const box = b => b ? '☑' : '□';
 function cellValues(v){
-  const typeLine = TYPES.map(t => `${box(t===v.type)} ${t}`).join(' ');
+  const typeLine = TYPES.map(t => `${box(typeSet(v.type).includes(t))} ${t}`).join(' ');
   const blankLine = TYPES.map(t => `□ ${t}`).join(' ');
   const gam = v.mode === '감리대상';
   const m = {
@@ -1164,8 +1166,14 @@ function selBox(k, v, label, opts){
   const list = opts.includes(v[k]) || !v[k] ? opts : [v[k], ...opts];
   return `<div><label class="f">${label}</label><select data-k="${k}" class="${ed}">${list.map(o=>`<option ${o===v[k]?'selected':''}>${esc(o)}</option>`).join('')}</select></div>`;
 }
+function useBox(v){
+  const ed = edits[cur] && 'use' in edits[cur] ? ' edited' : '';
+  const custom = !USE_OPTS.includes(v.use);
+  return `<div><label class="f">용도</label><select data-use="1" class="${ed}">${USE_OPTS.map(o=>`<option ${o===v.use?'selected':''}>${esc(o)}</option>`).join('')}<option value="${CUSTOM}" ${custom?'selected':''}>✏️ 직접입력</option></select>${
+    custom ? `<input type="text" data-k="use" class="${ed}" value="${esc(v.use || '')}" placeholder="용도를 직접 입력" style="margin-top:6px">` : ''}</div>`;
+}
 function seg(k, val, options, cls=''){
-  return `<div class="seg ${cls}">${options.map(o=>`<button type="button" data-seg="${k}" data-v="${esc(o)}" class="${o===val?'on':''} v-${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+  return `<div class="seg ${cls}">${options.map(o=>`<button type="button" data-seg="${k}" data-v="${esc(o)}" class="${(k==='type' ? typeSet(val).includes(o) : o===val)?'on':''} v-${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
 }
 function renderEditor(){
   const ed = $('#editor');
@@ -1196,7 +1204,7 @@ function renderEditor(){
       ${inp('name', v, '시설명', {cls:'full'})}
       ${inp('addr', v, '주소', {cls:'full'})}
       ${inp('work', v, '공사내용 (계량기)', {cls:'full', area:true, rows:2})}
-      ${selBox('use', v, '용도', USE_OPTS)}
+      ${useBox(v)}
       ${selBox('press', v, '사용압력', PRESS_OPTS)}
       ${inp('usage', v, '최종 월사용예정량 (㎥/月)', {ph:'예: 1,191'})}
       ${inp('amount', v, '제비용 금액')}
@@ -1269,13 +1277,22 @@ $('#editor').addEventListener('input', e => { const k = e.target.dataset.k; if (
 $('#editor').addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.att){ setEdit(cur, 'a_'+t.dataset.att, t.checked); renderPreview(); renderList(); }
+  else if (t.dataset.use){
+    setEdit(cur, 'use', t.value === CUSTOM ? '' : t.value); renderEditor(); renderList();
+    if (t.value === CUSTOM){ const i = document.querySelector('#editor input[data-k="use"]'); if (i) i.focus(); }
+  }
   else if (t.tagName === 'SELECT' && t.dataset.k) onChange(t.dataset.k, t.value);
 });
 $('#editor').addEventListener('click', e => {
   const b = e.target.closest('[data-seg]');
   if (b){
     const k = b.dataset.seg;
-    setEdit(cur, k, b.dataset.v);
+    if (k === 'type'){   // 공사 구분: 중복 선택 (최소 1개)
+      const now = typeSet(view(rows().find(r=>r.id===cur)).type), o = b.dataset.v;
+      const nx = now.includes(o) ? now.filter(x => x !== o) : [...now, o];
+      if (!nx.length) { toast('공사 구분은 하나 이상 선택해야 합니다'); return; }
+      setEdit(cur, k, TYPES.filter(t => nx.includes(t)).concat(nx.filter(t => !TYPES.includes(t))).join('/'));
+    } else setEdit(cur, k, b.dataset.v);
     if (k === 'r_E28' && edits[cur]) { BOILER_ATT.forEach(a => delete edits[cur]['a_'+a]); if (!Object.keys(edits[cur]).length) delete edits[cur]; store.set(KEY.edits, edits); }
     renderEditor(); renderList(); return;
   }
@@ -1516,7 +1533,8 @@ $('#coExport').onclick = () => {
 
 /* ================= settings ================= */
 function renderSet(){
-  const f = (k, label, opts) => `<div><label class="f">${label}</label>${
+  const f = (k, label, opts) => k === 'use' ? `<div><label class="f">${label}</label><select data-def="use">${opts.map(o=>`<option ${o===defs.use?'selected':''}>${o}</option>`).join('')}<option value="${CUSTOM}" ${opts.includes(defs.use)?'':'selected'}>✏️ 직접입력</option></select>${
+      opts.includes(defs.use) ? '' : `<input type="text" data-def="use" value="${esc(defs.use)}" placeholder="용도를 직접 입력" style="margin-top:6px">`}</div>` : `<div><label class="f">${label}</label>${
     opts ? `<select data-def="${k}">${opts.map(o=>`<option ${o===defs[k]?'selected':''}>${o}</option>`).join('')}</select>`
          : `<input type="text" data-def="${k}" value="${esc(defs[k])}">`}</div>`;
   $('#setBox').innerHTML = [
@@ -1541,7 +1559,7 @@ function renderSet(){
     <div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri" id="fbSave">설정 저장</button>${FieldStore.isConfigured()?'<button class="btn ghost" id="fbClear" style="color:var(--bad)">설정 삭제</button>':''}</div>`}
   </div>`;
 }
-$('#setBox').addEventListener('change', e => { const a = e.target.dataset.defatt; if (a){ defs.att[a] = e.target.checked; store.set(KEY.def, defs); toast('저장했습니다'); return; } const k = e.target.dataset.def; if (!k) return; defs[k] = e.target.value; store.set(KEY.def, defs); toast('저장했습니다'); });
+$('#setBox').addEventListener('change', e => { const a = e.target.dataset.defatt; if (a){ defs.att[a] = e.target.checked; store.set(KEY.def, defs); toast('저장했습니다'); return; } const k = e.target.dataset.def; if (!k) return; if (e.target.value === CUSTOM){ defs[k] = ''; store.set(KEY.def, defs); renderSet(); const i = $('#setBox input[data-def="use"]'); if (i) i.focus(); return; } defs[k] = e.target.value; store.set(KEY.def, defs); toast('저장했습니다'); });
 $('#setBox').addEventListener('click', e => {
   if (e.target.id==='defReset'){ defs = Object.assign({}, DEFAULTS, {att: Object.assign({}, ATT_DEF)}); store.set(KEY.def, defs); renderSet(); toast('초기값으로 되돌렸습니다'); }
   if (e.target.id==='clearEdits' && confirm('모든 건의 수정 내역을 삭제할까요? (되돌릴 수 없습니다)')){ edits = {}; store.set(KEY.edits, edits); toast('삭제했습니다'); }
